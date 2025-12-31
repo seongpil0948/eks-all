@@ -1,0 +1,9 @@
+# Namespace for observability stack (ClickHouse, monitoring, etc.)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: obs
+  labels:
+    app.kubernetes.io/name: obs
+    app.kubernetes.io/description: observability-stack

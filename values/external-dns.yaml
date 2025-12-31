@@ -1,0 +1,42 @@
+# ExternalDNS Helm values
+# Helm repo: https://kubernetes-sigs.github.io/external-dns/
+# Chart: external-dns/external-dns
+---
+# Use Pod Identity for AWS credentials (no serviceAccount annotations needed)
+serviceAccount:
+  create: true
+  name: external-dns
+
+provider:
+  name: aws
+
+# sync: ExternalDNS will create and delete records
+# upsert-only: ExternalDNS will only create/update, never delete
+policy: sync
+
+# Only manage records in specific hosted zone (optional, for safety)
+# domainFilters:
+#   - dwoong.com
+
+# Source of DNS records
+sources:
+  - service
+  - ingress
+  - gateway-httproute  # For Gateway API HTTPRoute
+
+# Logging
+logLevel: info
+logFormat: text
+
+# Registry for tracking ownership of DNS records
+registry: txt
+txtOwnerId: theshop-eks-general
+
+# Resource limits
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi

@@ -1,0 +1,91 @@
+# Karpenter Helm Values
+# Reference: https://karpenter.sh/docs/getting-started/getting-started-with-karpenter/
+#
+# Install:
+#   helm registry logout public.ecr.aws
+#   helm upgrade --install karpenter oci://public.ecr.aws/karpenter/karpenter \
+#     --version "1.8.3" \
+#     --namespace kube-system \
+#     --values values/karpenter.yaml \
+#     --wait
+#
+# Prerequisites:
+#   - Run scripts/setup-karpenter.sh first (CloudFormation + Pod Identity)
+#   - kubectl apply -f config/karpenter-nodepool.yaml after Helm install
+---
+# Cluster Settings
+settings:
+  # EKS Cluster Name
+  clusterName: theshop-eks-general
+  
+  # SQS Queue for Spot interruption handling
+  # 공식 CloudFormation이 클러스터 이름과 동일한 SQS 큐를 생성합니다
+  interruptionQueue: theshop-eks-general
+  
+  # Feature Gates (optional)
+  featureGates:
+    # Enable drift detection for node replacement
+    drift: true
+
+# Controller Resources
+controller:
+  resources:
+    requests:
+      cpu: 1
+      memory: 1Gi
+    limits:
+      cpu: 1
+      memory: 1Gi
+
+# Replica count - single replica for small clusters
+replicas: 1
+
+# Pod Disruption Budget
+podDisruptionBudget:
+  maxUnavailable: 1
+
+# Service Account - Pod Identity will provide credentials
+# No IRSA annotation needed when using Pod Identity
+serviceAccount:
+  create: true
+  name: karpenter
+
+# Node Affinity - Run on existing managed nodegroup
+# CRITICAL: Karpenter must run on non-Karpenter nodes
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            # Run on managed nodegroup nodes
+            - key: eks.amazonaws.com/nodegroup
+              operator: In
+              values:
+                - ng-1
+            # Don't run on Karpenter-provisioned nodes
+            - key: karpenter.sh/nodepool
+              operator: DoesNotExist
+  # Anti-affinity for HA (if running multiple replicas)
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: karpenter
+          topologyKey: kubernetes.io/hostname
+
+# Tolerations for running on system nodes
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+
+# Logging
+logLevel: info
+
+# Metrics
+# Prometheus ServiceMonitor (requires Prometheus Operator)
+# serviceMonitor:
+#   enabled: true
+#   additionalLabels:
+#     release: prometheus

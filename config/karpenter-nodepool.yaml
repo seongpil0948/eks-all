@@ -1,0 +1,202 @@
+# Karpenter NodePool and EC2NodeClass Configuration
+# Reference:
+#   - https://karpenter.sh/docs/concepts/nodepools/
+#   - https://karpenter.sh/docs/concepts/nodeclasses/
+#
+# Apply after Karpenter installation:
+#   kubectl apply -f config/karpenter-nodepool.yaml
+---
+# EC2NodeClass defines AWS-specific node configuration
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+spec:
+  # IAM Role for Karpenter-provisioned nodes
+  role: "KarpenterNodeRole-theshop-eks-general"
+
+  # AMI Selection - Amazon Linux 2023 (EKS optimized)
+  amiSelectorTerms:
+    - alias: "al2023@latest"
+
+  # Subnet Selection - Use tagged private subnets
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: "theshop-eks-general"
+
+  # Security Group Selection - Use tagged cluster security group
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: "theshop-eks-general"
+
+  # Instance Store Policy (for instances with NVMe drives)
+  instanceStorePolicy: RAID0
+
+  # Block Device Mappings
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 50Gi
+        volumeType: gp3
+        iops: 3000
+        throughput: 125
+        encrypted: true
+        deleteOnTermination: true
+
+  # Tags for EC2 instances
+  # Note: kubernetes.io/cluster/* tags are automatically added by Karpenter
+  tags:
+    Environment: test
+    ManagedBy: karpenter
+
+---
+# NodePool for Spot instances (general workloads)
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spot-general
+spec:
+  template:
+    metadata:
+      labels:
+        node-type: spot
+        managed-by: karpenter
+    spec:
+      requirements:
+        # Architecture
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+
+        # Capacity Type - Spot only
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+
+        # Instance Categories - Diversified for Spot availability
+        # c: Compute optimized
+        # m: General purpose
+        # r: Memory optimized
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+
+        # Instance Generation - 5th gen and newer
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["4"]
+
+        # Instance Sizes - Medium to 2xlarge
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["medium", "large", "xlarge", "2xlarge"]
+
+      # Reference to EC2NodeClass
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+
+      # CRITICAL for Cilium CNI
+      # Cilium needs to configure networking before pods can run
+      # This taint is removed by Cilium DaemonSet after initialization
+      startupTaints:
+        - key: node.cilium.io/agent-not-ready
+          value: "true"
+          effect: NoExecute
+
+      # Node expiration - 30 days
+      expireAfter: 720h
+
+  # Resource Limits
+  limits:
+    cpu: 100
+    memory: 200Gi
+
+  # Disruption Settings
+  disruption:
+    # Consolidate when nodes are empty or underutilized
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m
+
+    # Disruption budget - max 20% nodes at a time
+    budgets:
+      - nodes: "20%"
+
+  # Weight for multi-NodePool scenarios (higher = preferred)
+  weight: 50
+
+---
+# NodePool for On-Demand instances (critical system workloads)
+# Optional: Use for Karpenter, CoreDNS, Cilium if you want guaranteed capacity
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: on-demand-system
+spec:
+  template:
+    metadata:
+      labels:
+        node-type: on-demand
+        managed-by: karpenter
+        workload-type: system
+    spec:
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+
+        # On-Demand for reliability
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+
+        # General purpose instances for system workloads
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["m", "c"]
+
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["4"]
+
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["medium", "large"]
+
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+
+      startupTaints:
+        - key: node.cilium.io/agent-not-ready
+          value: "true"
+          effect: NoExecute
+
+      # System node taint - only system workloads with toleration
+      taints:
+        - key: CriticalAddonsOnly
+          value: "true"
+          effect: NoSchedule
+
+      expireAfter: 720h
+
+  limits:
+    cpu: 20
+    memory: 40Gi
+
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 30m
+    budgets:
+      - nodes: "1"
+
+  # Lower weight - prefer Spot nodes for general workloads
+  weight: 10

@@ -1,0 +1,47 @@
+# Gateway with AWS NLB for external access
+# Cilium creates a LoadBalancer Service for this Gateway
+# AWS Load Balancer Controller provisions NLB based on annotations
+# Reference:
+#   - https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/
+#   - https://docs.aws.amazon.com/eks/latest/userguide/lbc-helm.html
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: main-gateway
+  namespace: default
+spec:
+  gatewayClassName: cilium
+  # Infrastructure annotations are passed to the generated LoadBalancer Service
+  infrastructure:
+    annotations:
+      # external: AWS Load Balancer Controller가 관리 (in-tree controller 대신)
+      service.beta.kubernetes.io/aws-load-balancer-type: "external"
+      # instance: NodePort를 통해 트래픽 전달 (Cilium Gateway는 ip 모드 미지원)
+      # - ip: Pod IP로 직접 라우팅 (Cilium EndpointSlice가 가상IP 반환하여 미작동)
+      # - instance: EC2 인스턴스의 NodePort로 라우팅 (권장)
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
+      # internet-facing: 퍼블릭 서브넷에 생성, 외부 인터넷에서 접근 가능
+      # - internal: 프라이빗 서브넷에 생성, VPC 내부에서만 접근 가능
+      service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+      # AWS 리소스 태깅 (비용 추적, 리소스 관리용)
+      service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "Environment=test,ManagedBy=cilium-gateway"
+      # ACM 인증서 ARN (HTTPS 리스너용)
+      service.beta.kubernetes.io/aws-load-balancer-ssl-cert: "arn:aws:acm:ap-northeast-2:725129837589:certificate/bc828ff7-912b-454d-bea9-1535ac00da70"
+      # HTTPS 포트에만 SSL 적용
+      service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+    allowedRoutes:
+      namespaces:
+        from: All
+  # HTTPS: NLB에서 TLS 종료 (ACM), Gateway는 HTTP로 수신
+  # NLB 443 → Gateway 443 (HTTP) - SSL termination at NLB
+  - name: https
+    protocol: HTTP
+    port: 443
+    allowedRoutes:
+      namespaces:
+        from: All
