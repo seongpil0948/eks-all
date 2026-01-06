@@ -7,12 +7,12 @@ metadata:
     app: clickhouse
 spec:
   ports:
-  - port: 8123
-    name: http
-    targetPort: 8123
-  - port: 9000
-    name: tcp
-    targetPort: 9000
+    - port: 8123
+      name: http
+      targetPort: 8123
+    - port: 9000
+      name: tcp
+      targetPort: 9000
   selector:
     app: clickhouse
   type: ClusterIP # 내부 통신용 (외부 노출 필요 시 LoadBalancer로 변경)
@@ -36,74 +36,75 @@ spec:
       securityContext:
         fsGroup: 101 # ClickHouse 사용자 권한으로 볼륨 마운트
       containers:
-      - name: clickhouse
-        image: clickhouse/clickhouse-server:25.11-alpine
-        imagePullPolicy: IfNotPresent
-        ports:
-        - containerPort: 8123
-          name: http
-        - containerPort: 9000
-          name: tcp
-        
-        # Resource Limits (테스트 환경용 - 필요시 조정)
-        resources:
-          requests:
-            memory: "1Gi"
-            cpu: "500m"
-          limits:
-            memory: "4Gi" 
-            cpu: "2"
-            
-        # Environment Variables
-        env:
-        - name: CLICKHOUSE_DB
-          value: "default"
-        - name: CLICKHOUSE_USER
-          value: "default"
-        - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
-          value: "1"
-        # 비밀번호 설정을 권장합니다. (Secret 사용 권장)
-        - name: CLICKHOUSE_PASSWORD
-          value: "1234qwer!!"
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:25.11-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8123
+              name: http
+            - containerPort: 9000
+              name: tcp
 
-        # Healthcheck -> Probes 변환
-        livenessProbe:
-          httpGet:
-            path: /ping
-            port: 8123
-          initialDelaySeconds: 30 # start_period
-          periodSeconds: 30       # interval
-          timeoutSeconds: 5       # timeout
-          failureThreshold: 3     # retries
-        readinessProbe:
-          httpGet:
-            path: /ping
-            port: 8123
-          initialDelaySeconds: 10
-          periodSeconds: 10
+          # Resource Limits (테스트 환경용 - 필요시 조정)
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2"
 
-        # Volume Mounts
-        volumeMounts:
-        - name: ch-data
-          mountPath: /var/lib/clickhouse/
-        - name: ch-logs
-          mountPath: /var/log/clickhouse-server/
+          # Environment Variables
+          env:
+            - name: CLICKHOUSE_DB
+              value: "default"
+            - name: CLICKHOUSE_USER
+              value: "default"
+            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+              value: "1"
+            # 비밀번호 설정을 권장합니다. (Secret 사용 권장)
+            - name: CLICKHOUSE_PASSWORD
+              value: "1234qwer!!"
+
+          # Healthcheck -> Probes 변환
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: 8123
+            initialDelaySeconds: 30 # start_period
+            periodSeconds: 30 # interval
+            timeoutSeconds: 5 # timeout
+            failureThreshold: 3 # retries
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 8123
+            initialDelaySeconds: 10
+            periodSeconds: 10
+
+          # Volume Mounts
+          volumeMounts:
+            - name: ch-data
+              mountPath: /var/lib/clickhouse/
+            - name: ch-logs
+              mountPath: /var/log/clickhouse-server/
 
   # PVC Templates (자동으로 EBS 볼륨 생성)
   volumeClaimTemplates:
-  - metadata:
-      name: ch-data
-    spec:
-      accessModes: [ "ReadWriteOnce" ]
-      storageClassName: "gp3" # 위에서 정의한 StorageClass 사용
-      resources:
-        requests:
-          storage: 20Gi # 필요한 만큼 사이즈 조절
-  - metadata:
-      name: ch-logs
-    spec:
-      accessModes: [ "ReadWriteOnce" ]
-      storageClassName: "gp3"
-      resources:
-        requests:
-          storage: 10Gi
+    - metadata:
+        name: ch-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: "gp3" # 위에서 정의한 StorageClass 사용
+        resources:
+          requests:
+            # kubectl patch pvc ch-data-clickhouse-0 -n obs -p '{"spec":{"resources":{"requests":{"storage":"500Gi"}}}}'
+            storage: 500Gi # 필요한 만큼 사이즈 조절
+    - metadata:
+        name: ch-logs
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: "gp3"
+        resources:
+          requests:
+            storage: 10Gi
