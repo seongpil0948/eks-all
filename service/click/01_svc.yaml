@@ -32,6 +32,11 @@ spec:
     metadata:
       labels:
         app: clickhouse
+      # ADOT Prometheus scraping annotations
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8123"
+        prometheus.io/path: "/metrics"
     spec:
       securityContext:
         fsGroup: 101 # ClickHouse 사용자 권한으로 볼륨 마운트
