@@ -2,10 +2,11 @@
 # Scouter APM Server StatefulSet
 # =============================================================================
 #
-# 사내 커스텀 이미지 경로: /home/scouter-server/ (docker.shop.co.kr 기반)
-# PVC 마운트: /data/logs, /data/database → 심볼릭 링크로 /home/scouter-server/ 연결
+# 공식 Scouter 이미지 기반 (scouterapm/scouter-server 호환)
+# 이미지 경로: /scouter/server/
+# PVC 직접 마운트: /scouter/server/logs, /scouter/server/database (subPath)
 #
-# 사전 작업: 사내 이미지를 ECR에 푸시
+# 사전 작업: 이미지를 ECR에 푸시
 #   docker pull docker.shop.co.kr/scouter-server:2.20.0
 #   docker tag docker.shop.co.kr/scouter-server:2.20.0 \
 #     725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/obs/scouter-server:2.20.0
@@ -37,19 +38,13 @@ spec:
         - name: scouter
           image: 725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/obs/scouter-server:2.20.0
           imagePullPolicy: Always
-          workingDir: /home/scouter-server
-          # 심볼릭 링크 생성 후 원본 startup.sh 실행
+          workingDir: /scouter/server
           command:
             - sh
             - -c
             - |
-              # PVC를 /home/scouter-server/logs, /home/scouter-server/database에 연결
-              rm -rf /home/scouter-server/logs /home/scouter-server/database 2>/dev/null || true
-              ln -sf /data/logs /home/scouter-server/logs
-              ln -sf /data/database /home/scouter-server/database
-              echo "Symlinks created, starting Scouter server..."
-              # 원본 ENTRYPOINT 실행
-              exec /home/scouter-server/startup.sh
+              echo "Starting Scouter server..."
+              exec java ${JAVA_OPT} -classpath ./scouter-server-boot.jar scouter.boot.Boot ./lib
           ports:
             - containerPort: 6180
               name: http
@@ -71,11 +66,11 @@ spec:
             - name: MGR_PURGE_DISK_USAGE_PCT
               value: "80"
             - name: MGR_PURGE_PROFILE_KEEP_DAYS
-              value: "90"
+              value: "120"
             - name: MGR_PURGE_XLOG_KEEP_DAYS
-              value: "90"
+              value: "120"
             - name: MGR_PURGE_COUNTER_KEEP_DAYS
-              value: "90"
+              value: "120"
             - name: JAVA_OPT
               value: "-Xms4096m -Xmx4096m"
             - name: TZ
@@ -100,24 +95,18 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
           volumeMounts:
-            - name: scouter-logs
-              mountPath: /data/logs
-            - name: scouter-data
-              mountPath: /data/database
+            - name: scouter-storage
+              mountPath: /scouter/server/logs
+              subPath: logs
+            - name: scouter-storage
+              mountPath: /scouter/server/database
+              subPath: database
   volumeClaimTemplates:
     - metadata:
-        name: scouter-logs
+        name: scouter-storage
       spec:
         accessModes: ["ReadWriteOnce"]
         storageClassName: "gp3"
         resources:
           requests:
-            storage: 10Gi
-    - metadata:
-        name: scouter-data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        storageClassName: "gp3"
-        resources:
-          requests:
-            storage: 100Gi
+            storage: 500Gi
