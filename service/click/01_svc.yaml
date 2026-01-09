@@ -38,6 +38,15 @@ spec:
         prometheus.io/port: "8123"
         prometheus.io/path: "/metrics"
     spec:
+      # 메모리가 충분한 노드에만 스케줄 (최소 32GB)
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: karpenter.k8s.aws/instance-memory
+                    operator: Gt
+                    values: ["32768"]  # 32GB 이상
       securityContext:
         fsGroup: 101 # ClickHouse 사용자 권한으로 볼륨 마운트
       containers:
@@ -50,14 +59,13 @@ spec:
             - containerPort: 9000
               name: tcp
 
-          # Resource Limits (테스트 환경용 - 필요시 조정)
           resources:
             requests:
-              memory: "1Gi"
-              cpu: "500m"
+              memory: "8Gi"
+              cpu: "4"
             limits:
-              memory: "4Gi"
-              cpu: "2"
+              memory: "16Gi"
+              cpu: "8"
 
           # Environment Variables
           env:

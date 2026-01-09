@@ -89,10 +89,10 @@ spec:
           operator: Gt
           values: ["4"]
 
-        # Instance Sizes - Medium to 2xlarge
+        # Instance Sizes - Medium to 4xlarge
         - key: karpenter.k8s.aws/instance-size
           operator: In
-          values: ["medium", "large", "xlarge", "2xlarge"]
+          values: ["medium", "large", "xlarge", "2xlarge", "4xlarge"]
 
       # Reference to EC2NodeClass
       nodeClassRef:
