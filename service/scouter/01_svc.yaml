@@ -2,9 +2,9 @@
 # Scouter APM Server StatefulSet
 # =============================================================================
 #
-# 공식 Scouter 이미지 기반 (scouterapm/scouter-server 호환)
-# 이미지 경로: /scouter/server/
-# PVC 직접 마운트: /scouter/server/logs, /scouter/server/database (subPath)
+# 커스텀 Scouter 이미지 기반 (ids_scouter-server/Dockerfile)
+# 이미지 경로: /home/scouter-server/
+# PVC 직접 마운트: /home/scouter-server/logs, /home/scouter-server/database (subPath)
 #
 # 사전 작업: 이미지를 ECR에 푸시
 #   docker pull docker.shop.co.kr/scouter-server:2.20.0
@@ -38,13 +38,6 @@ spec:
         - name: scouter
           image: 725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/obs/scouter-server:2.20.0
           imagePullPolicy: Always
-          workingDir: /scouter/server
-          command:
-            - sh
-            - -c
-            - |
-              echo "Starting Scouter server..."
-              exec java ${JAVA_OPT} -classpath ./scouter-server-boot.jar scouter.boot.Boot ./lib
           ports:
             - containerPort: 6180
               name: http
@@ -55,22 +48,6 @@ spec:
               name: collector-udp
               protocol: UDP
           env:
-            - name: SC_SERVER_ID
-              value: "theshop-scouter"
-            - name: NET_HTTP_SERVER_ENABLED
-              value: "true"
-            - name: NET_HTTP_API_SWAGGER_ENABLED
-              value: "true"
-            - name: NET_HTTP_API_ENABLED
-              value: "true"
-            - name: MGR_PURGE_DISK_USAGE_PCT
-              value: "80"
-            - name: MGR_PURGE_PROFILE_KEEP_DAYS
-              value: "120"
-            - name: MGR_PURGE_XLOG_KEEP_DAYS
-              value: "120"
-            - name: MGR_PURGE_COUNTER_KEEP_DAYS
-              value: "120"
             - name: JAVA_OPT
               value: "-Xms4096m -Xmx4096m"
             - name: TZ
@@ -96,10 +73,10 @@ spec:
             timeoutSeconds: 5
           volumeMounts:
             - name: scouter-storage
-              mountPath: /scouter/server/logs
+              mountPath: /home/scouter-server/logs
               subPath: logs
             - name: scouter-storage
-              mountPath: /scouter/server/database
+              mountPath: /home/scouter-server/database
               subPath: database
   volumeClaimTemplates:
     - metadata:
