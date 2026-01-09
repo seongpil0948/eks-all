@@ -1,6 +1,6 @@
 # TheShop EKS Copilot Instructions
 
-EKS 클러스터 설정 프로젝트 - Cilium CNI, Gateway API, Karpenter 통합
+EKS 클러스터 설정 프로젝트 - Cilium CNI, Gateway API, Karpenter, Observability 통합
 
 ## Architecture Overview
 
@@ -8,32 +8,63 @@ EKS 클러스터 설정 프로젝트 - Cilium CNI, Gateway API, Karpenter 통합
 Internet → NLB (AWS LBC) → Cilium Gateway → HTTPRoute → Services
                               ↓
          Karpenter ←→ EC2 Fleet (Spot/On-Demand) ←→ Cilium DaemonSet
+                              ↓                         ↓
+                    Pod Identity → AWS APIs      Hubble (Observability)
                               ↓
-                    Pod Identity → AWS APIs
+              CloudWatch Agent + Fluent Bit → CloudWatch Logs/Metrics
 ```
 
 **핵심 구성요소:**
-- **Cilium**: CNI + Gateway API controller (`io.cilium/gateway-controller`)
+- **Cilium**: CNI + Gateway API controller + Hubble (네트워크 가시성)
 - **AWS Load Balancer Controller**: NLB 프로비저닝 (Gateway annotations 기반)
 - **Karpenter**: Spot/On-Demand 노드 자동 프로비저닝
 - **Pod Identity**: IRSA 대체 IAM 인증 방식
+- **External DNS**: Route53 자동 DNS 레코드 관리
+- **CloudWatch Observability**: 로그/메트릭 수집 (Fluent Bit + CloudWatch Agent)
+
+**클러스터 정보:**
+- **Name**: `theshop-eks-general`
+- **Region**: `ap-northeast-2`
+- **K8s Version**: `1.34`
+- **Cilium Version**: `1.19.0-pre.3`
+- **Karpenter Version**: `1.8.3`
 
 ## Project Structure
 
 ```
-config/           # EKS 클러스터 및 Karpenter 설정
-  eks.yaml        # eksctl 클러스터 정의
+config/                    # EKS 클러스터 및 Karpenter 설정
+  eks.yaml                 # eksctl 클러스터 정의 (v1.34)
   karpenter-nodepool.yaml  # NodePool + EC2NodeClass
-  infra/          # CloudFormation (SQS 등)
-iam/              # IAM 정책 및 Trust Policy
+  nodegroup.yaml           # 관리형 노드그룹 (선택)
+  storage-class.yaml       # EBS StorageClass
+iam/                       # IAM 정책 및 Trust Policy
   pod-identity-trust.json  # Pod Identity용 (모든 서비스 공용)
-  karpenter-*.json
-values/           # Helm values
-service/          # Kubernetes 리소스
-  common/         # GatewayClass, Gateway
-  click/          # 서비스별 (Service, HTTPRoute)
-scripts/          # 설치 자동화
-docs/             # 상세 가이드
+  karpenter-*.json         # Karpenter IAM 설정
+  external-dns-policy.json # External DNS Route53 권한
+values/                    # Helm values
+  external-dns.yaml        # External DNS 설정
+  karpenter.yaml           # Karpenter Helm values
+service/                   # Kubernetes 리소스
+  common/                  # GatewayClass, Gateway, Namespace
+    00_gatewayclass.yaml
+    01_gw.yaml             # Main Gateway (NLB + TLS)
+    02_ns.yaml
+  click/                   # 서비스별 (Service, HTTPRoute)
+  kube-system/             # 시스템 HTTPRoute
+    05_hubble-route.yaml   # Hubble UI 라우팅
+  sample/                  # 샘플 리소스
+scripts/                   # 설치 자동화
+  setup-karpenter.sh       # Karpenter 전체 설정
+  portforward-hubble.sh    # Hubble UI 포트포워딩
+  helm/upgrade/            # Helm 업그레이드 스크립트
+    cilium.sh              # Cilium + Hubble
+    external-dns.sh
+    karpenter.sh
+docs/                      # 상세 가이드
+  01-pod-identity.md
+  02-external-dns.md
+  03-gateway-tls.md
+  04-karpenter.md
 ```
 
 ## Critical Patterns
@@ -48,9 +79,14 @@ spec:
       # CRITICAL: instance 타입 필수 (ip 사용 시 Target Group 비어있음)
       service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
       service.beta.kubernetes.io/aws-load-balancer-type: "external"
+      service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+      # ACM 인증서 (TLS 종료)
+      service.beta.kubernetes.io/aws-load-balancer-ssl-cert: "<ACM_ARN>"
+      service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
 ```
 - Cilium Gateway는 EndpointSlice에 가상 IP(192.192.192.192) 반환 → `ip` 모드 미작동
 - annotations는 `spec.infrastructure.annotations`에 배치 (metadata 아님)
+- TLS: NLB에서 종료 (ACM), Gateway 리스너는 HTTP로 수신
 
 ### Karpenter + Cilium 통합
 
@@ -63,6 +99,7 @@ startupTaints:
 ```
 - Cilium DaemonSet이 노드 초기화 완료 후 taint 제거
 - 이 설정 없으면 Pod가 네트워크 없이 스케줄링됨
+- NodePool 타입: `spot-general` (일반), `on-demand-system` (시스템)
 
 ### Pod Identity 패턴
 
@@ -72,24 +109,53 @@ aws iam create-role --assume-role-policy-document file://iam/pod-identity-trust.
 eksctl create podidentityassociation --service-account-name <sa-name> --role-arn <role-arn>
 ```
 
+### HTTPRoute 패턴
+
+```yaml
+# 새 서비스 추가 시 HTTPRoute 구조
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: <service>-route
+  namespace: <namespace>
+spec:
+  parentRefs:
+    - name: main-gateway
+      namespace: default
+  hostnames:
+    - <subdomain>.dwoong.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: <service>
+          port: 80
+```
+
 ## Key Commands
 
 ```bash
+# 환경 변수 (.envrc 자동 로드 - direnv)
+export CLUSTER_NAME="theshop-eks-general"
+export AWS_REGION="ap-northeast-2"
+export KARPENTER_VERSION="1.8.3"
+
 # 클러스터 생성
 eksctl create cluster -f config/eks.yaml
 
 # Karpenter 전체 설정 (IAM, 태깅, Pod Identity)
 ./scripts/setup-karpenter.sh
 
-# Cilium 설치 (Gateway API 포함)
-K8S_ENDPOINT=$(aws eks describe-cluster --name theshop-eks-general --query 'cluster.endpoint' --output text | sed 's|https://||')
-helm upgrade --install cilium cilium/cilium --version 1.19.0-pre.3 \
-  --namespace kube-system \
-  --set eni.enabled=true --set ipam.mode=eni \
-  --set gatewayAPI.enabled=true --set kubeProxyReplacement=true
+# Cilium 업그레이드 (Hubble 포함)
+./scripts/helm/upgrade/cilium.sh
 
 # Gateway 외부 주소 확인
 kubectl get gateway main-gateway -o jsonpath='{.status.addresses[0].value}'
+
+# Hubble UI 접속 (로컬)
+./scripts/portforward-hubble.sh  # 또는 hubble.dwoong.com
 ```
 
 ## Debugging
@@ -106,7 +172,32 @@ kubectl get nodeclaims
 # Cilium 초기화 상태
 kubectl describe node <node> | grep -A5 Taints
 kubectl get pods -n kube-system -l app.kubernetes.io/name=cilium-agent
+
+# Hubble 네트워크 플로우 관찰
+hubble observe --namespace <ns> --follow
+
+# Gateway/HTTPRoute 상태
+kubectl get gateway,httproute -A
+kubectl describe gateway main-gateway
+
+# External DNS 로그
+kubectl logs -n kube-system -l app.kubernetes.io/name=external-dns -f
 ```
+
+## Installed Components
+
+| Component | Namespace | Purpose |
+|-----------|-----------|---------|
+| Cilium | kube-system | CNI, Gateway API, kube-proxy 대체 |
+| Cilium Envoy | kube-system | L7 프록시 (Gateway 트래픽 처리) |
+| Hubble | kube-system | 네트워크 가시성 (Relay + UI) |
+| AWS LB Controller | kube-system | NLB/ALB 프로비저닝 |
+| Karpenter | kube-system | 노드 자동 스케일링 |
+| External DNS | kube-system | Route53 DNS 자동화 |
+| EBS CSI Driver | kube-system | EBS 볼륨 관리 |
+| CoreDNS | kube-system | 클러스터 DNS |
+| CloudWatch Agent | amazon-cloudwatch | 메트릭 수집 |
+| Fluent Bit | amazon-cloudwatch | 로그 수집 |
 
 ## File Naming Convention
 

@@ -5,7 +5,8 @@ metadata:
   namespace: kube-system
 spec:
   parentRefs:
-    - name: main-gateway
+    # Internal Gateway - Security Group으로 접근 제한
+    - name: internal-gateway
       namespace: default
   hostnames:
     - hubble.dwoong.com

@@ -1,0 +1,45 @@
+# Internal Gateway with AWS NLB for restricted access
+# Security Group을 통해 특정 IP 대역만 접근 가능
+# Reference:
+#   - https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/
+#   - https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/service/annotations/
+#
+# 사용 예시:
+#   HTTPRoute에서 parentRefs.name을 "internal-gateway"로 지정
+#   - Hubble UI, 관리자 전용 서비스 등
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: internal-gateway
+  namespace: default
+spec:
+  gatewayClassName: cilium
+  infrastructure:
+    annotations:
+      # NLB 기본 설정
+      service.beta.kubernetes.io/aws-load-balancer-type: "external"
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
+      service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+      # Security Group - 특정 대역만 허용
+      # sg-00be776f5a5f736d1: 내부 접근용 (특정 IP + VPC CIDR + 80/443)
+      service.beta.kubernetes.io/aws-load-balancer-security-groups: "sg-00be776f5a5f736d1"
+      # AWS 리소스 태깅
+      service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "Environment=production,ManagedBy=cilium-gateway,Access=internal"
+      # ACM 인증서 (HTTPS 리스너용)
+      service.beta.kubernetes.io/aws-load-balancer-ssl-cert: "arn:aws:acm:ap-northeast-2:725129837589:certificate/bc828ff7-912b-454d-bea9-1535ac00da70"
+      service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+    # HTTPS: NLB에서 TLS 종료 (ACM), Gateway는 HTTP로 수신
+    - name: https
+      protocol: HTTP
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: All

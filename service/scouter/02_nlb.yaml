@@ -1,0 +1,52 @@
+# =============================================================================
+# TCP NLB Template for Services (Gateway API 미지원 포트용)
+# =============================================================================
+#
+# Gateway API(Cilium)는 HTTP/HTTPS만 지원하므로, TCP/UDP 서비스는
+# 별도 LoadBalancer Service로 노출해야 합니다.
+#
+# 새 TCP 서비스 추가 시 이 파일을 템플릿으로 복사하여 사용:
+#   1. metadata.name, namespace, labels 수정
+#   2. annotations의 태그 수정
+#   3. spec.ports에 필요한 포트 추가
+#   4. spec.selector를 대상 Pod label로 수정
+#
+# =============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: scouter-nlb
+  namespace: obs
+  labels:
+    app: scouter
+  annotations:
+    # AWS Load Balancer Controller - NLB 설정
+    service.beta.kubernetes.io/aws-load-balancer-type: "external"
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
+    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    # Security Group - 특정 대역만 허용
+    service.beta.kubernetes.io/aws-load-balancer-security-groups: "sg-00be776f5a5f736d1"
+    # AWS 리소스 태깅
+    service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "Environment=production,Service=scouter"
+    # External DNS - Route53 자동 DNS 레코드 생성
+    external-dns.alpha.kubernetes.io/hostname: scouter.dwoong.com
+spec:
+  type: LoadBalancer
+  ports:
+    # Agent 데이터 수신 (TCP)
+    - port: 6100
+      name: collector-tcp
+      targetPort: 6100
+      protocol: TCP
+    # Agent 데이터 수신 (UDP)
+    - port: 6100
+      name: collector-udp
+      targetPort: 6100
+      protocol: UDP
+    # Web UI / API
+    - port: 6180
+      name: http
+      targetPort: 6180
+      protocol: TCP
+  selector:
+    app: scouter
