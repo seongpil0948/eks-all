@@ -1,15 +1,55 @@
 # =============================================================================
-# TCP NLB Template for Services (Gateway API 미지원 포트용)
+# TCP/UDP NLB for Scouter APM (Gateway API 미지원 프로토콜용)
 # =============================================================================
 #
 # Gateway API(Cilium)는 HTTP/HTTPS만 지원하므로, TCP/UDP 서비스는
 # 별도 LoadBalancer Service로 노출해야 합니다.
 #
-# 새 TCP 서비스 추가 시 이 파일을 템플릿으로 복사하여 사용:
-#   1. metadata.name, namespace, labels 수정
-#   2. annotations의 태그 수정
-#   3. spec.ports에 필요한 포트 추가
-#   4. spec.selector를 대상 Pod label로 수정
+# -----------------------------------------------------------------------------
+# NLB Target Type 비교: instance vs ip
+# -----------------------------------------------------------------------------
+# 참고: https://kubernetes-sigs.github.io/aws-load-balancer-controller/v2.2/guide/service/annotations/
+#
+# ┌─────────────┬─────────────────────────────────────────────────────────────┐
+# │ Target Type │ 설명                                                        │
+# ├─────────────┼─────────────────────────────────────────────────────────────┤
+# │ instance    │ NLB → Node(NodePort) → Pod                                  │
+# │             │ - 트래픽이 NodePort를 통해 모든 EC2 노드로 라우팅           │
+# │             │ - Service type: NodePort 또는 LoadBalancer 필수             │
+# │             │ - Node SG에서 NodePort 범위(30000-32767) 허용 필요          │
+# │             │ - Client IP 보존 기본 활성화                                │
+# │             │ - 모든 CNI 플러그인과 호환                                  │
+# ├─────────────┼─────────────────────────────────────────────────────────────┤
+# │ ip          │ NLB → Pod (직접 라우팅)                                     │
+# │             │ - 트래픽이 Pod IP로 직접 라우팅                             │
+# │             │ - AWS VPC CNI 플러그인 필수 (Pod에 VPC IP 할당 필요)        │
+# │             │ - Cilium CNI 사용 시 미지원 (Pod IP가 가상 IP)              │
+# │             │ - Client IP 보존 기본 비활성화                              │
+# │             │ - 더 낮은 레이턴시 (한 홉 감소)                             │
+# └─────────────┴─────────────────────────────────────────────────────────────┘
+#
+# -----------------------------------------------------------------------------
+# 현재 설정 근거: instance 타입 선택
+# -----------------------------------------------------------------------------
+# 1. Cilium CNI 사용 환경
+#    - Cilium은 자체 IPAM으로 Pod IP 할당 (AWS VPC IP가 아님)
+#    - ip 타입 사용 시 NLB Target Group이 Pod를 찾지 못함
+#    - EndpointSlice에 가상 IP(예: 192.192.192.192)가 등록되어 라우팅 실패
+#
+# 2. UDP 프로토콜 지원
+#    - Scouter Agent는 UDP 6100으로 데이터 전송
+#    - instance 타입에서 UDP NodePort로 정상 전달됨
+#    - Node Security Group에서 UDP NodePort 허용 필수!
+#
+# 3. 트래픽 흐름
+#    Agent (UDP 6100) → NLB (6100) → Node (NodePort 30950) → Pod (6100)
+#
+# -----------------------------------------------------------------------------
+# 주의사항
+# -----------------------------------------------------------------------------
+# - Node Security Group에서 TCP/UDP NodePort 범위 허용 필요
+#   예: kubectl get svc scouter-nlb -n obs 로 할당된 NodePort 확인
+#   현재: 6100:30950/TCP, 6100:30950/UDP, 6180:30618/TCP
 #
 # =============================================================================
 apiVersion: v1
@@ -20,15 +60,30 @@ metadata:
   labels:
     app: scouter
   annotations:
+    # -------------------------------------------------------------------------
     # AWS Load Balancer Controller - NLB 설정
+    # -------------------------------------------------------------------------
+    # external: AWS LB Controller가 NLB 생성 (in-tree controller 아님)
     service.beta.kubernetes.io/aws-load-balancer-type: "external"
+
+    # instance: Cilium CNI 환경에서는 ip 모드 사용 불가 (상단 주석 참조)
     service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
+
+    # internet-facing: 외부에서 접근 가능한 Public NLB
     service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
-    # Security Group - 특정 대역만 허용
+
+    # Security Group - 특정 대역만 허용 (Agent 소스 IP 제한)
     service.beta.kubernetes.io/aws-load-balancer-security-groups: "sg-00be776f5a5f736d1"
-    # AWS 리소스 태깅
+
     service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "Environment=production,Service=scouter"
+
+    # TCP_UDP 리스너 활성화 (같은 포트에서 TCP/UDP 동시 수신)
+    # AWS LB Controller v2.17+ 및 EnableTCPUDPListener feature gate 필요
+    service.beta.kubernetes.io/aws-load-balancer-enable-tcp-udp-listener: "true"
+
+    # -------------------------------------------------------------------------
     # External DNS - Route53 자동 DNS 레코드 생성
+    # -------------------------------------------------------------------------
     external-dns.alpha.kubernetes.io/hostname: scouter.dwoong.com
 spec:
   type: LoadBalancer
@@ -43,7 +98,7 @@ spec:
       name: collector-udp
       targetPort: 6100
       protocol: UDP
-    # Web UI / API
+    # Web UI / API (HTTP - TCP only)
     - port: 6180
       name: http
       targetPort: 6180

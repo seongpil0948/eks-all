@@ -1,0 +1,32 @@
+# AWS Load Balancer Controller Helm values
+# Helm repo: https://aws.github.io/eks-charts
+# Chart: eks/aws-load-balancer-controller
+# Docs: https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/configurations/
+---
+clusterName: theshop-eks-general
+region: ap-northeast-2
+
+# Service Account - Using Pod Identity (managed externally)
+serviceAccount:
+  create: false
+  name: aws-load-balancer-controller
+
+# Controller Configuration
+controllerConfig:
+  featureGates:
+    # Enable TCP/UDP listener support for mixed protocol NLB target groups
+    # Required for: service.beta.kubernetes.io/aws-load-balancer-enable-tcp-udp-listener annotation
+    # This creates TCP_UDP listeners instead of separate TCP and UDP listeners
+    EnableTCPUDPListener: true
+
+# Default target type for NLB (instance mode for Cilium with masquerading)
+defaultTargetType: instance
+
+# Resource limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi

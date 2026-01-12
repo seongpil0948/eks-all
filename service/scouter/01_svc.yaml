@@ -36,6 +36,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: scouter
+          # image: 725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/obs/scouter-server:2.20.0-debug
           image: 725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/obs/scouter-server:2.20.0
           imagePullPolicy: Always
           ports:
