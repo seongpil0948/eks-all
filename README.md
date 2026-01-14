@@ -170,10 +170,7 @@ aws elbv2 describe-target-health --target-group-arn <TARGET_GROUP_ARN>
 
 ### Gateway가 Programmed 상태가 되지 않는 경우
 ```bash
-# GatewayClass 상태 확인
 kubectl get gatewayclass
-
-# Gateway 상태 확인
 kubectl describe gateway main-gateway -n default
 ```
 
