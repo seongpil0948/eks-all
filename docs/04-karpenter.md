@@ -163,16 +163,25 @@ aws ec2 create-tags --resources "${CLUSTER_SG}" \
   --tags "Key=karpenter.sh/discovery,Value=${CLUSTER_NAME}"
 ```
 
-#### 5. aws-auth ConfigMap 업데이트
+#### 5. EKS Access Entry 생성 (노드 역할 등록)
+
+> ⚠️ `aws-auth` ConfigMap은 더 이상 권장되지 않습니다. EKS Access Entries를 사용하세요.
 
 ```bash
-eksctl create iamidentitymapping \
+# Karpenter 노드용 Access Entry 생성 (EC2_LINUX 타입)
+aws eks create-access-entry \
+  --cluster-name ${CLUSTER_NAME} \
+  --principal-arn "arn:aws:iam::725129837589:role/KarpenterNodeRole-${CLUSTER_NAME}" \
+  --type EC2_LINUX
+
+# 또는 eksctl 사용
+eksctl create accessentry \
   --cluster ${CLUSTER_NAME} \
-  --arn "arn:aws:iam::725129837589:role/KarpenterNodeRole-${CLUSTER_NAME}" \
-  --username "system:node:{{EC2PrivateDNSName}}" \
-  --group "system:bootstrappers" \
-  --group "system:nodes"
+  --principal-arn "arn:aws:iam::725129837589:role/KarpenterNodeRole-${CLUSTER_NAME}" \
+  --type EC2_LINUX
 ```
+
+> **Note**: `EC2_LINUX` 타입은 자동으로 `system:bootstrappers`, `system:nodes` 그룹에 매핑됩니다.
 
 #### 6. Pod Identity Association 생성
 
@@ -356,14 +365,27 @@ aws sqs get-queue-attributes \
 
 ### 노드가 클러스터에 조인하지 못함
 
-1. **aws-auth ConfigMap 확인**
+1. **EKS Access Entry 확인**
    ```bash
-   kubectl get configmap aws-auth -n kube-system -o yaml
+   aws eks list-access-entries --cluster-name theshop-eks-general
+   
+   # 노드 역할의 Access Entry 상세 확인
+   aws eks describe-access-entry \
+     --cluster-name theshop-eks-general \
+     --principal-arn arn:aws:iam::725129837589:role/KarpenterNodeRole-theshop-eks-general
    ```
 
 2. **Node Role 확인**
    ```bash
    aws iam get-role --role-name KarpenterNodeRole-theshop-eks-general
+   ```
+
+3. **Access Entry가 없으면 생성**
+   ```bash
+   aws eks create-access-entry \
+     --cluster-name theshop-eks-general \
+     --principal-arn arn:aws:iam::725129837589:role/KarpenterNodeRole-theshop-eks-general \
+     --type EC2_LINUX
    ```
 
 ### Cilium이 초기화되지 않음

@@ -1,0 +1,377 @@
+# =============================================================================
+# GitLab Helm Values for EKS with Gateway API
+# =============================================================================
+#
+# Chart Version: 9.7.1 = GitLab 18.7.1
+#
+# 사전 요구사항:
+#   1. AWS 리소스 생성 완료 (docs/05-gitlab-aws-resources.md)
+#   2. Kubernetes Secrets 생성 (docs/06-gitlab-deployment.md)
+#   3. Pod Identity Association 설정 (gitlab-prometheus-server → gitlab-prometheus-amp-role)
+#
+# 배포:
+#   helm upgrade --install gitlab gitlab/gitlab \
+#     --namespace gitlab --version 9.7.1 \
+#     --values values/gitlab.yaml --timeout 20m
+#
+# 관련 문서:
+#   - docs/05-gitlab-aws-resources.md: AWS 리소스 생성
+#   - docs/06-gitlab-deployment.md: 배포 가이드
+#   - docs/07-gitlab-troubleshooting.md: 문제 해결
+#   - docs/08-gitlab-helm-values.md: Values 상세 설명
+#
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Global Configuration
+# -----------------------------------------------------------------------------
+global:
+  # GitLab Edition (ce: Community, ee: Enterprise)
+  edition: ce
+
+  # GitLab Version (Chart 9.7.1 = GitLab 18.7.1)
+  gitlabVersion: "18.7.1"
+
+  # ---------------------------------------------------------------------------
+  # Host Configuration
+  # ---------------------------------------------------------------------------
+  hosts:
+    domain: dwoong.com
+    https: true
+    gitlab:
+      name: gitlab.dwoong.com
+      https: true
+    kas:
+      name: kas.dwoong.com
+      https: true
+    # SSH hostname (clone URL에 표시) - SSH 전용 NLB 도메인
+    ssh: ssh.gitlab.dwoong.com
+
+  # ---------------------------------------------------------------------------
+  # Ingress - DISABLED (Gateway API 사용)
+  # ---------------------------------------------------------------------------
+  ingress:
+    enabled: false
+    configureCertmanager: false
+
+  # ---------------------------------------------------------------------------
+  # Shell (SSH) Configuration
+  # ---------------------------------------------------------------------------
+  shell:
+    port: 22 # 외부 SSH 포트 (clone URL: git@gitlab.dwoong.com:22)
+
+  # ---------------------------------------------------------------------------
+  # External PostgreSQL (RDS)
+  # ---------------------------------------------------------------------------
+  psql:
+    host: shop-general.cl8szcmimapy.ap-northeast-2.rds.amazonaws.com
+    port: 5432
+    database: gitlab
+    username: gitlab
+    password:
+      secret: gitlab-postgresql-password
+      key: postgresql-password
+
+  # ---------------------------------------------------------------------------
+  # Redis Configuration (내장 Redis 사용)
+  # ---------------------------------------------------------------------------
+  # ElastiCache Serverless는 Redis Cluster 모드 → GitLab 미지원
+  # 내장 Redis 사용 (global.redis 설정 생략 시 기본값 사용)
+
+  # ---------------------------------------------------------------------------
+  # Object Storage (MinIO)
+  # ---------------------------------------------------------------------------
+  # MinIO가 기능별 별도 버킷 자동 생성 (git-lfs, gitlab-artifacts 등)
+  minio:
+    enabled: true
+
+  appConfig:
+    # MinIO 사용 시 object_store 통합 설정 불필요 (자동 구성)
+    lfs:
+      enabled: true
+    artifacts:
+      enabled: true
+    uploads:
+      enabled: true
+    packages:
+      enabled: false # Package Registry 비활성화
+    externalDiffs:
+      enabled: true
+    terraformState:
+      enabled: true
+    ciSecureFiles:
+      enabled: true
+    dependencyProxy:
+      enabled: false # CE에서는 제한적 지원
+
+  # ---------------------------------------------------------------------------
+  # Container Registry - DISABLED
+  # ---------------------------------------------------------------------------
+  registry:
+    enabled: false
+
+  # ---------------------------------------------------------------------------
+  # Service Accounts for Pod Identity
+  # ---------------------------------------------------------------------------
+  serviceAccount:
+    enabled: true
+    create: true
+  smtp:
+    enabled: true
+    address: email-smtp.ap-northeast-2.amazonaws.com
+    port: 587
+    user_name: "AKIA2RVI3HQKVEDOQJ5R"
+    password:
+      secret: gitlab-smtp-password
+      key: password
+    domain: theeasyshop.co.kr # 추가
+    authentication: "login" # 추가 (SES는 login 방식)
+    starttls_auto: true # 추가 (TLS 필수)
+    openssl_verify_mode: "peer" # 추가
+
+  # ---------------------------------------------------------------------------
+  # Email Configuration (발신자 정보)
+  # ---------------------------------------------------------------------------
+  email:
+    from: "theshopadmin@theeasyshop.co.kr"
+    display_name: "TheShop GitLab"
+    reply_to: "theshopadmin@theeasyshop.co.kr"
+    subject_suffix: "[EKS]"
+
+# -----------------------------------------------------------------------------
+# Bundled Components - DISABLED (External Services 사용)
+# -----------------------------------------------------------------------------
+postgresql:
+  install: false
+
+# Redis 내장 사용 (ElastiCache Serverless는 Cluster 모드라 GitLab 미지원)
+redis:
+  install: true
+  architecture: standalone
+  auth:
+    enabled: true
+    existingSecret: gitlab-redis-secret
+    existingSecretKey: redis-password
+  master:
+    persistence:
+      enabled: true
+      size: 8Gi
+      storageClass: gp3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+# MinIO 활성화 (클러스터 내 Object Storage)
+minio:
+  install: true
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: gp3
+  # - EBS Snapshot (AWS Backup 또는 Velero)
+  # - resourcePolicy: keep 으로 PVC 보존
+
+# -----------------------------------------------------------------------------
+# nginx-ingress - DISABLED (Gateway API 사용)
+# -----------------------------------------------------------------------------
+nginx-ingress:
+  enabled: false
+
+# -----------------------------------------------------------------------------
+# cert-manager - DISABLED (ACM + NLB에서 TLS 종료)
+# -----------------------------------------------------------------------------
+installCertmanager: false
+
+certmanager:
+  installCRDs: false
+
+# -----------------------------------------------------------------------------
+# GitLab Shell (SSH) - LoadBalancer Service
+# -----------------------------------------------------------------------------
+gitlab:
+  gitlab-shell:
+    enabled: true
+    service:
+      type: LoadBalancer
+      externalTrafficPolicy: Cluster
+      annotations:
+        # AWS Load Balancer Controller - NLB 설정
+        service.beta.kubernetes.io/aws-load-balancer-type: "external"
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "instance"
+        service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+        # Security Group - 사내 IP만 허용 (SSH 보안)
+        service.beta.kubernetes.io/aws-load-balancer-security-groups: "sg-00be776f5a5f736d1"
+        # AWS 리소스 태깅
+        service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: "Environment=production,Service=gitlab-shell"
+        # External DNS - SSH 전용 도메인 (gitlab.dwoong.com은 HTTPRoute에서 HTTP/HTTPS 관리)
+        external-dns.alpha.kubernetes.io/hostname: ssh.gitlab.dwoong.com
+
+  # ---------------------------------------------------------------------------
+  # Webservice Configuration
+  # ---------------------------------------------------------------------------
+  webservice:
+    enabled: true
+    replicaCount: 2
+    resources:
+      requests:
+        cpu: 300m
+        memory: 2.5Gi
+      limits:
+        cpu: 2
+        memory: 4Gi
+    # Pod Identity용 Service Account
+    serviceAccount:
+      create: true
+      name: gitlab-webservice
+    # Workhorse uploads via S3
+    workhorse:
+      # NLB/Gateway 프록시 뒤에서 X-Forwarded-* 헤더 신뢰
+      # VPC CIDR (10.0.0.0/8) + Cluster CIDR (100.64.0.0/10)
+      #
+      # trustedCIDRsForXForwardedFor: X-Forwarded-For 헤더 신뢰 (클라이언트 IP)
+      # trustedCIDRsForPropagation: X-Forwarded-Proto 등 전파 (HTTPS 인식)
+      trustedCIDRsForXForwardedFor:
+        - "10.0.0.0/8"
+        - "100.64.0.0/10"
+        - "192.168.0.0/16"
+        - "127.0.0.1/32"
+      trustedCIDRsForPropagation:
+        - "10.0.0.0/8"
+        - "100.64.0.0/10"
+        - "192.168.0.0/16"
+        - "127.0.0.1/32"
+      resources:
+        requests:
+          cpu: 100m
+          memory: 100Mi
+        limits:
+          cpu: 500m
+          memory: 500Mi
+
+  # ---------------------------------------------------------------------------
+  # Sidekiq Configuration
+  # ---------------------------------------------------------------------------
+  sidekiq:
+    enabled: true
+    replicas: 1
+    resources:
+      requests:
+        cpu: 300m
+        memory: 1.5Gi
+      limits:
+        cpu: 1.5
+        memory: 3Gi
+    serviceAccount:
+      create: true
+      name: gitlab-sidekiq
+
+  # ---------------------------------------------------------------------------
+  # Toolbox (rake tasks, backups)
+  # ---------------------------------------------------------------------------
+  toolbox:
+    enabled: true
+    backups:
+      cron:
+        enabled: true
+        schedule: "0 2 * * *" # 매일 02:00 UTC
+    serviceAccount:
+      create: true
+      name: gitlab-toolbox
+
+  # ---------------------------------------------------------------------------
+  # KAS (Kubernetes Agent Server)
+  # ---------------------------------------------------------------------------
+  kas:
+    enabled: true
+    service:
+      type: ClusterIP # HTTPRoute로 노출
+
+  # ---------------------------------------------------------------------------
+  # GitLab Pages
+  # ---------------------------------------------------------------------------
+  gitlab-pages:
+    enabled: true
+
+# -----------------------------------------------------------------------------
+# Container Registry - DISABLED
+# -----------------------------------------------------------------------------
+registry:
+  enabled: false
+
+# -----------------------------------------------------------------------------
+# Prometheus - AMP Remote Write
+# -----------------------------------------------------------------------------
+prometheus:
+  install: true
+  server:
+    # Service Account for Pod Identity (AMP 접근용)
+    serviceAccount:
+      create: true
+      name: gitlab-prometheus
+
+    remoteWrite:
+      - url: "https://aps-workspaces.ap-northeast-2.amazonaws.com/workspaces/ws-5a7e8999-8f8e-4339-86ff-64c80c837502/api/v1/remote_write"
+        sigv4:
+          region: ap-northeast-2
+        queue_config:
+          max_samples_per_send: 1000
+          max_shards: 200
+          capacity: 2500
+
+    # Prometheus 리소스
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+    # Retention (AMP로 전송하므로 짧게 설정)
+    retention: "6h"
+
+    # Persistent Volume (AMP 사용시 작게 설정 가능)
+    persistentVolume:
+      enabled: true
+      size: 10Gi
+      storageClass: gp3
+
+# -----------------------------------------------------------------------------
+# GitLab Runner (Root Level)
+# -----------------------------------------------------------------------------
+gitlab-runner:
+  install: true
+  rbac:
+    create: true
+  runners:
+    privileged: false # 보안상 false 권장, Docker-in-Docker 필요시 true
+    config: |
+      [[runners]]
+        executor = "kubernetes"
+        [runners.kubernetes]
+          namespace = "gitlab"
+          image = "alpine:latest"
+          cpu_request = "100m"
+          cpu_limit = "1"
+          memory_request = "256Mi"
+          memory_limit = "1Gi"
+          helper_cpu_request = "50m"
+          helper_cpu_limit = "500m"
+          helper_memory_request = "64Mi"
+          helper_memory_limit = "256Mi"
+          poll_timeout = 300
+          [runners.kubernetes.pod_security_context]
+            run_as_non_root = true
+            run_as_user = 1000
+
+# -----------------------------------------------------------------------------
+# Shared Secrets
+# -----------------------------------------------------------------------------
+# Secret 이름에 환경 접두사를 붙이지 않겠다는 의미입니다.
+shared-secrets:
+  enabled: true
+  env: production

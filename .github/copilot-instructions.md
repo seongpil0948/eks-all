@@ -198,6 +198,58 @@ kubectl logs -n kube-system -l app.kubernetes.io/name=external-dns -f
 | CoreDNS | kube-system | 클러스터 DNS |
 | CloudWatch Agent | amazon-cloudwatch | 메트릭 수집 |
 | Fluent Bit | amazon-cloudwatch | 로그 수집 |
+| **GitLab CE** | gitlab | Git 저장소 + CI/CD |
+| GitLab Runner | gitlab | CI/CD Job 실행 |
+| MinIO | gitlab | GitLab Object Storage |
+| Prometheus | gitlab | 메트릭 → AMP Remote Write |
+
+## GitLab 배포 정보
+
+```
+https://gitlab.dwoong.com
+https://kas.dwoong.com (Kubernetes Agent)
+```
+
+**AWS 리소스:**
+- **RDS PostgreSQL**: `shop-general.cl8szcmimapy.ap-northeast-2.rds.amazonaws.com`
+- **ElastiCache Serverless (Valkey)**: `shop-general-6aq3jw.serverless.apn2.cache.amazonaws.com:6379`
+- **AMP Workspace**: `ws-5a7e8999-8f8e-4339-86ff-64c80c837502`
+
+**주요 설정:**
+- External PostgreSQL (RDS) + External Redis (ElastiCache Serverless)
+- MinIO for Object Storage (S3 미사용)
+- Gateway API로 트래픽 라우팅 (nginx-ingress 미사용)
+- ACM + NLB에서 TLS 종료 (cert-manager 미사용)
+- Prometheus → AMP Remote Write
+
+**GitLab Helm Values 주의사항:**
+```yaml
+# ⚠️ Root level에 위치해야 함
+installCertmanager: false     # (not certmanager.install)
+gitlab-runner:                # (not gitlab.gitlab-runner)
+
+# ⚠️ Redis TLS 설정
+global:
+  redis:
+    scheme: rediss            # (not ssl: true)
+
+# ⚠️ PostgreSQL Secret 키
+global:
+  psql:
+    password:
+      key: postgresql-password  # Secret 내 키 이름 (실제 비밀번호 아님)
+
+# ⚠️ Prometheus ServiceAccount
+# values.yaml: name: gitlab-prometheus
+# 실제 생성되는 SA: gitlab-prometheus-server
+# Pod Identity Association은 실제 이름 사용
+```
+
+**관련 문서:**
+- `docs/05-gitlab-aws-resources.md`: AWS 리소스 생성 가이드
+- `docs/06-gitlab-deployment.md`: 배포 절차
+- `docs/07-gitlab-troubleshooting.md`: 문제 해결
+- `docs/08-gitlab-helm-values.md`: Helm values 상세
 
 ## File Naming Convention
 

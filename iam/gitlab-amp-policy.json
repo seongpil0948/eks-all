@@ -1,0 +1,24 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "AMPRemoteWrite",
+            "Effect": "Allow",
+            "Action": [
+                "aps:RemoteWrite"
+            ],
+            "Resource": "arn:aws:aps:ap-northeast-2:725129837589:workspace/*"
+        },
+        {
+            "Sid": "AMPQuery",
+            "Effect": "Allow",
+            "Action": [
+                "aps:QueryMetrics",
+                "aps:GetSeries",
+                "aps:GetLabels",
+                "aps:GetMetricMetadata"
+            ],
+            "Resource": "arn:aws:aps:ap-northeast-2:725129837589:workspace/*"
+        }
+    ]
+}

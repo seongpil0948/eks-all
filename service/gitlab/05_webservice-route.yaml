@@ -1,0 +1,42 @@
+# =============================================================================
+# GitLab Webservice HTTPRoute
+# =============================================================================
+# GitLab 웹 UI 및 API 라우팅
+# External DNS가 gateway-httproute 소스로 자동 DNS 등록
+#
+# 중요: X-Forwarded-Proto 헤더 설정
+#   - NLB에서 TLS 종료 후 HTTP로 Gateway에 전달
+#   - GitLab은 X-Forwarded-Proto 헤더로 원본 프로토콜 확인
+#   - 이 설정 없으면 CSRF 토큰 불일치로 422 에러 발생
+# =============================================================================
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gitlab-webservice-route
+  namespace: gitlab
+spec:
+  parentRefs:
+    - name: main-gateway
+      namespace: default
+  hostnames:
+    - gitlab.dwoong.com
+  rules:
+    # GitLab Rails 애플리케이션
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        # NLB TLS termination 후 원본 프로토콜 정보 전달
+        # GitLab이 HTTPS 요청으로 인식하도록 설정
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+              - name: X-Forwarded-Ssl
+                value: "on"
+      backendRefs:
+        - name: gitlab-webservice-default
+          port: 8181
