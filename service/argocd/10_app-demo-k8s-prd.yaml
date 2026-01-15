@@ -1,0 +1,85 @@
+# =============================================================================
+# Argo CD Application - demo-k8s-prd (수동 동기화)
+# =============================================================================
+#
+# 배포 흐름:
+#   1. GitLab Runner가 ECR에 이미지 푸시 (tag: abc1234)
+#   2. Image Updater가 새 태그 감지
+#   3. .argocd-source-demo-k8s-prd.yaml에 태그 커밋
+#   4. Argo CD UI에서 수동 Sync 버튼 클릭
+#
+# 수동 Sync 이유:
+#   - Production 환경 보호
+#   - 배포 전 검토 시간 확보
+#   - 롤백 결정 유연성
+#
+# =============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: demo-k8s-prd
+  namespace: argocd
+  # Argo CD에서 Application 삭제 시 리소스도 함께 삭제
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # =========================================================================
+    # Argo CD Image Updater Configuration
+    # =========================================================================
+    argocd-image-updater.argoproj.io/image-list: |
+      backend=725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/apps/demo/k8s-backend,
+      frontend=725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/apps/demo/k8s-frontend
+
+    argocd-image-updater.argoproj.io/backend.update-strategy: newest-build
+    argocd-image-updater.argoproj.io/frontend.update-strategy: newest-build
+
+    argocd-image-updater.argoproj.io/backend.helm.image-name: backend.image.repository
+    argocd-image-updater.argoproj.io/backend.helm.image-tag: backend.image.tag
+    argocd-image-updater.argoproj.io/frontend.helm.image-name: frontend.image.repository
+    argocd-image-updater.argoproj.io/frontend.helm.image-tag: frontend.image.tag
+
+    # Write-back to prd branch
+    argocd-image-updater.argoproj.io/write-back-method: git:secret:argocd/argocd-image-updater-git-creds
+    argocd-image-updater.argoproj.io/git-branch: prd
+spec:
+  project: default
+
+  # =========================================================================
+  # Source Configuration
+  # =========================================================================
+  source:
+    repoURL: https://gitlab.dwoong.com/example/fullstack.git
+    path: demo-k8s-chart
+    targetRevision: prd
+
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-prd.yaml
+      parameters:
+        - name: global.imageRegistry
+          value: "725129837589.dkr.ecr.ap-northeast-2.amazonaws.com"
+
+  # =========================================================================
+  # Destination Configuration
+  # =========================================================================
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: demo-k8s-prd
+
+  # =========================================================================
+  # Sync Policy - MANUAL for prd (no automated section)
+  # =========================================================================
+  syncPolicy:
+    # No 'automated' block → requires manual sync in Argo CD UI
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

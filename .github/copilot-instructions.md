@@ -198,16 +198,65 @@ kubectl logs -n kube-system -l app.kubernetes.io/name=external-dns -f
 | CoreDNS | kube-system | 클러스터 DNS |
 | CloudWatch Agent | amazon-cloudwatch | 메트릭 수집 |
 | Fluent Bit | amazon-cloudwatch | 로그 수집 |
-| **GitLab CE** | gitlab | Git 저장소 + CI/CD |
+| **Argo CD** | argocd | GitOps CD, Application 관리 |
+| **Argo CD Image Updater** | argocd | ECR 이미지 감지 + Chart Repo에 Git 커밋 |
+| **GitLab CE** | gitlab | Git 저장소 + CI (Runner) |
 | GitLab Runner | gitlab | CI/CD Job 실행 |
 | MinIO | gitlab | GitLab Object Storage |
 | Prometheus | gitlab | 메트릭 → AMP Remote Write |
+
+## GitOps CI/CD 흐름
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           GitOps Architecture                                │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   App Repo (소스코드)              Chart Repo (Helm)                        │
+│   ┌──────────────────┐             ┌──────────────────┐                     │
+│   │ demo-k8s/        │             │ demo-k8s-chart/  │                     │
+│   │ demo-k8s-next/   │             │ values-dev.yaml  │                     │
+│   │ .gitlab-ci.yml   │             │ values-prd.yaml  │                     │
+│   └────────┬─────────┘             └────────▲─────────┘                     │
+│            │                                │                                │
+│            │ 1. Push                        │ 3. Git Commit (new tag)       │
+│            ▼                                │                                │
+│   ┌──────────────────┐             ┌────────┴─────────┐                     │
+│   │ GitLab CI        │             │ Image Updater    │                     │
+│   │ (Runner)         │             │ - ECR 모니터링    │                     │
+│   │ test → build     │             │ - 새 태그 감지    │                     │
+│   └────────┬─────────┘             └────────▲─────────┘                     │
+│            │                                │                                │
+│            │ 2. Push Image                  │                                │
+│            ▼                                │                                │
+│   ┌──────────────────┐                      │                                │
+│   │ ECR              │──────────────────────┘                                │
+│   │ k8s-backend:tag  │                                                       │
+│   │ k8s-frontend:tag │                                                       │
+│   └──────────────────┘                                                       │
+│                                                                              │
+│   Chart Repo                        EKS Cluster                              │
+│   ┌──────────────────┐             ┌──────────────────┐                     │
+│   │ .argocd-source-  │             │ Argo CD          │                     │
+│   │ demo-k8s-dev.yaml│────────────▶│ - Sync to K8s    │                     │
+│   │ (Image Updater   │ 4. Watch    │ - dev: 자동       │                     │
+│   │  auto-commit)    │    Git      │ - prd: 수동       │                     │
+│   └──────────────────┘             └──────────────────┘                     │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+**흐름 요약:**
+1. 개발자가 App Repo에 코드 푸시
+2. GitLab CI가 빌드 후 ECR에 이미지 푸시
+3. Image Updater가 ECR 새 태그 감지 → Chart Repo에 태그 커밋
+4. Argo CD가 Chart Repo 변경 감지 → K8s에 동기화
 
 ## GitLab 배포 정보
 
 ```
 https://gitlab.dwoong.com
-https://kas.dwoong.com (Kubernetes Agent)
+https://argocd.dwoong.com (GitOps CD)
 ```
 
 **AWS 리소스:**

@@ -1,0 +1,201 @@
+# =============================================================================
+# Argo CD Helm Values for EKS with Gateway API
+# =============================================================================
+#
+# Chart: argo/argo-cd
+# Version: 7.x.x
+#
+# 사전 요구사항:
+#   1. Helm repo 추가: helm repo add argo https://argoproj.github.io/argo-helm
+#   2. GitLab 자격증명 Secret 생성 (service/argocd/01_secrets.yaml)
+#   3. HTTPRoute 적용 (service/argocd/05_argocd-route.yaml)
+#
+# 배포:
+#   ./scripts/helm/upgrade/argocd.sh
+#
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Global Configuration
+# -----------------------------------------------------------------------------
+global:
+  domain: argocd.dwoong.com
+
+  # Logging
+  logging:
+    format: json
+    level: info
+
+# -----------------------------------------------------------------------------
+# Argo CD Server
+# -----------------------------------------------------------------------------
+server:
+  # High Availability
+  replicas: 2
+
+  # Service Configuration
+  service:
+    type: ClusterIP
+    servicePortHttp: 80
+    servicePortHttps: 443
+
+  # Resource limits
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Pod Identity for AWS integrations
+  serviceAccount:
+    create: true
+    name: argocd-server
+
+  # Metrics for Prometheus
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false # Enable if using Prometheus Operator
+
+# -----------------------------------------------------------------------------
+# Argo CD Configs
+# -----------------------------------------------------------------------------
+configs:
+  # ConfigMap settings
+  cm:
+    # URL for Argo CD (used in notifications, webhooks)
+    url: https://argocd.dwoong.com
+
+    # Disable anonymous access
+    users.anonymous.enabled: "false"
+
+    # Enable status badge
+    statusbadge.enabled: "true"
+
+    # Helm configuration
+    helm.valuesFileSchemes: secrets+gpg-import, secrets+gpg-import-kubernetes, secrets, https, http, file
+
+  # Parameters (argocd-cmd-params-cm)
+  params:
+    # Server runs in insecure mode (TLS terminated at NLB)
+    server.insecure: true
+
+    # Enable gRPC-web for browser clients
+    server.enable.gzip: true
+
+    # Repo server parallelism
+    reposerver.parallelism.limit: 5
+
+  # Repository credentials template
+  # 외부에서 수동으로 Secret 생성: service/argocd/01_secrets.yaml
+  # Secret 이름: argocd-repo-creds-gitlab-creds (argocd.argoproj.io/secret-type: repo-creds)
+  credentialTemplates: {}
+
+  # Repositories - credentialTemplates의 URL prefix와 매칭되어 자동으로 인증 적용
+  repositories: {}
+
+  # RBAC Configuration
+  rbac:
+    # Default policy for logged-in users
+    policy.default: role:readonly
+    # Admin policy (add specific users/groups)
+    policy.csv: |
+      g, admin, role:admin
+
+  # Secret for admin password (auto-generated if not set)
+  secret:
+    createSecret: true
+
+# -----------------------------------------------------------------------------
+# Application Controller
+# -----------------------------------------------------------------------------
+controller:
+  # High Availability
+  replicas: 2
+
+  # Resource limits
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+  # Metrics
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# -----------------------------------------------------------------------------
+# Repo Server
+# -----------------------------------------------------------------------------
+repoServer:
+  # High Availability
+  replicas: 2
+
+  # Resource limits
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # Metrics
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: false
+
+# -----------------------------------------------------------------------------
+# Redis (HA Mode)
+# -----------------------------------------------------------------------------
+redis:
+  enabled: true
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+redis-ha:
+  enabled: false # Enable for production HA
+
+# -----------------------------------------------------------------------------
+# Dex (SSO) - Disabled (using built-in auth)
+# -----------------------------------------------------------------------------
+dex:
+  enabled: false
+
+# -----------------------------------------------------------------------------
+# Notifications - Disabled (enable for Slack/Email alerts)
+# -----------------------------------------------------------------------------
+notifications:
+  enabled: false
+  # argocdUrl: https://argocd.dwoong.com
+  # notifiers:
+  #   service.slack: |
+  #     token: $slack-token
+
+# -----------------------------------------------------------------------------
+# ApplicationSet Controller
+# -----------------------------------------------------------------------------
+applicationSet:
+  enabled: true
+  replicas: 1
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi

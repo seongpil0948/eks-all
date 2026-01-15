@@ -41,11 +41,24 @@ global:
     gitlab:
       name: gitlab.dwoong.com
       https: true
-    kas:
-      name: kas.dwoong.com
-      https: true
+    # KAS disabled - using Argo CD for GitOps deployment
+    # kas:
+    #   name: kas.dwoong.com
+    #   https: true
     # SSH hostname (clone URL에 표시) - SSH 전용 NLB 도메인
     ssh: ssh.gitlab.dwoong.com
+
+  # ---------------------------------------------------------------------------
+  # KAS (Kubernetes Agent Server) - DISABLED (Argo CD 사용)
+  # ---------------------------------------------------------------------------
+  kas:
+    enabled: false
+
+  # ---------------------------------------------------------------------------
+  # Pages - DISABLED (필요시 활성화)
+  # ---------------------------------------------------------------------------
+  pages:
+    enabled: false
 
   # ---------------------------------------------------------------------------
   # Ingress - DISABLED (Gateway API 사용)
@@ -283,18 +296,18 @@ gitlab:
       name: gitlab-toolbox
 
   # ---------------------------------------------------------------------------
-  # KAS (Kubernetes Agent Server)
+  # KAS (Kubernetes Agent Server) - DISABLED (Argo CD 사용)
   # ---------------------------------------------------------------------------
   kas:
-    enabled: true
-    service:
-      type: ClusterIP # HTTPRoute로 노출
+    enabled: false
+    # service:
+    #   type: ClusterIP
 
   # ---------------------------------------------------------------------------
-  # GitLab Pages
+  # GitLab Pages - DISABLED
   # ---------------------------------------------------------------------------
   gitlab-pages:
-    enabled: true
+    enabled: false
 
 # -----------------------------------------------------------------------------
 # Container Registry - DISABLED

@@ -1,0 +1,96 @@
+# =============================================================================
+# Argo CD Application - demo-k8s-dev (자동 동기화)
+# =============================================================================
+#
+# 배포 흐름:
+#   1. GitLab Runner가 ECR에 이미지 푸시 (tag: abc1234)
+#   2. Image Updater가 새 태그 감지
+#   3. .argocd-source-demo-k8s-dev.yaml에 태그 커밋
+#   4. Argo CD가 자동으로 클러스터에 동기화
+#
+# =============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: demo-k8s-dev
+  namespace: argocd
+  # Argo CD에서 Application 삭제 시 리소스도 함께 삭제
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    # =========================================================================
+    # Argo CD Image Updater Configuration
+    # =========================================================================
+    # Image list: <alias>=<image>
+    argocd-image-updater.argoproj.io/image-list: |
+      backend=725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/apps/demo/k8s-backend,
+      frontend=725129837589.dkr.ecr.ap-northeast-2.amazonaws.com/apps/demo/k8s-frontend
+
+    # Update strategy: newest-build (timestamp), semver, latest, digest
+    argocd-image-updater.argoproj.io/backend.update-strategy: newest-build
+    argocd-image-updater.argoproj.io/frontend.update-strategy: newest-build
+
+    # Helm value paths for each image
+    argocd-image-updater.argoproj.io/backend.helm.image-name: backend.image.repository
+    argocd-image-updater.argoproj.io/backend.helm.image-tag: backend.image.tag
+    argocd-image-updater.argoproj.io/frontend.helm.image-name: frontend.image.repository
+    argocd-image-updater.argoproj.io/frontend.helm.image-tag: frontend.image.tag
+
+    # Write-back method: git (commits to repo), argocd (updates Application)
+    argocd-image-updater.argoproj.io/write-back-method: git:secret:argocd/argocd-image-updater-git-creds
+
+    # Target branch for write-back
+    argocd-image-updater.argoproj.io/git-branch: dev
+spec:
+  project: default
+
+  # =========================================================================
+  # Source Configuration
+  # =========================================================================
+  source:
+    repoURL: https://gitlab.dwoong.com/example/fullstack.git
+    path: demo-k8s-chart
+    targetRevision: dev
+
+    # Helm configuration
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-dev.yaml
+      # Image registry override
+      parameters:
+        - name: global.imageRegistry
+          value: "725129837589.dkr.ecr.ap-northeast-2.amazonaws.com"
+
+  # =========================================================================
+  # Destination Configuration
+  # =========================================================================
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: demo-k8s-dev
+
+  # =========================================================================
+  # Sync Policy - AUTOMATED for dev
+  # =========================================================================
+  syncPolicy:
+    automated:
+      # Auto-prune resources removed from Git
+      prune: true
+      # Auto-heal drifted resources
+      selfHeal: true
+      # Allow sync even if namespace doesn't exist
+      allowEmpty: false
+
+    # Sync options
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+
+    # Retry on sync failure
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

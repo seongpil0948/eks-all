@@ -1,0 +1,94 @@
+# =============================================================================
+# Argo CD Image Updater Helm Values
+# =============================================================================
+#
+# Chart: argo/argocd-image-updater
+#
+# 기능:
+#   - ECR 이미지 태그 모니터링
+#   - 새 이미지 감지 시 Git에 태그 커밋 (write-back)
+#   - Argo CD Application과 연동하여 자동 배포
+#
+# 배포:
+#   helm upgrade --install argocd-image-updater argo/argocd-image-updater \
+#     --namespace argocd \
+#     --values values/argocd-image-updater.yaml
+#
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Basic Configuration
+# -----------------------------------------------------------------------------
+replicaCount: 1
+
+# Extra environment variables
+extraEnv:
+  - name: AWS_REGION
+    value: ap-northeast-2
+
+# -----------------------------------------------------------------------------
+# Image Updater Configuration
+# -----------------------------------------------------------------------------
+config:
+  # ConfigMap name
+  name: argocd-image-updater-config
+
+  # Logging level
+  log.level: info
+
+  # Git configuration for write-back
+  git.user: argocd-image-updater
+  git.email: argocd-image-updater@dwoong.com
+
+  # Container Registries
+  registries:
+    - name: ECR
+      prefix: 725129837589.dkr.ecr.ap-northeast-2.amazonaws.com
+      api_url: https://725129837589.dkr.ecr.ap-northeast-2.amazonaws.com
+      # Use AWS credential helper (Pod Identity)
+      credentials: ext:/scripts/ecr-login.sh
+      default: true
+
+# -----------------------------------------------------------------------------
+# ECR Authentication Script
+# -----------------------------------------------------------------------------
+# Pod Identity를 통해 ECR 토큰 획득
+authScripts:
+  enabled: true
+  scripts:
+    ecr-login.sh: |
+      #!/bin/sh
+      aws ecr get-login-password --region ap-northeast-2
+
+# -----------------------------------------------------------------------------
+# Service Account (Pod Identity for ECR)
+# -----------------------------------------------------------------------------
+serviceAccount:
+  create: true
+  name: argocd-image-updater
+  annotations: {}
+  # Pod Identity Association 필요:
+  # eksctl create podidentityassociation \
+  #   --cluster theshop-eks-general \
+  #   --namespace argocd \
+  #   --service-account-name argocd-image-updater \
+  #   --role-arn arn:aws:iam::725129837589:role/argocd-image-updater-ecr-role
+
+# -----------------------------------------------------------------------------
+# Resources
+# -----------------------------------------------------------------------------
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# -----------------------------------------------------------------------------
+# Metrics
+# -----------------------------------------------------------------------------
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: false

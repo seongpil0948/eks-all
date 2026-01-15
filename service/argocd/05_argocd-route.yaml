@@ -1,27 +1,23 @@
 # =============================================================================
-# GitLab Kubernetes Agent Server (KAS) HTTPRoute
+# Argo CD Server HTTPRoute
 # =============================================================================
-# GitLab Agent for Kubernetes 통신용 gRPC/WebSocket 엔드포인트
 # External DNS가 gateway-httproute 소스로 자동 DNS 등록
 #
-# 중요: X-Forwarded-Proto 헤더 설정
-#   - NLB에서 TLS 종료 후 HTTP로 Gateway에 전달
-#   - KAS도 HTTPS 환경임을 인식해야 함
+# 접속 URL: https://argocd.dwoong.com
+# TLS: NLB에서 종료 (ACM 인증서)
 # =============================================================================
----
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: gitlab-kas-route
-  namespace: gitlab
+  name: argocd-server-route
+  namespace: argocd
 spec:
   parentRefs:
     - name: main-gateway
       namespace: default
   hostnames:
-    - kas.dwoong.com
+    - argocd.dwoong.com
   rules:
-    # KAS gRPC over HTTP/2 (WebSocket upgrade)
     - matches:
         - path:
             type: PathPrefix
@@ -33,8 +29,6 @@ spec:
             set:
               - name: X-Forwarded-Proto
                 value: https
-              - name: X-Forwarded-Ssl
-                value: "on"
       backendRefs:
-        - name: gitlab-kas
-          port: 8150
+        - name: argocd-server
+          port: 80
