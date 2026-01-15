@@ -1,6 +1,6 @@
 # TheShop EKS Cluster
 
-EKS 클러스터에서 Cilium CNI와 Gateway API를 활용한 서비스 라우팅 설정 가이드입니다.
+EKS 클러스터에서 Cilium CNI와 Gateway API를 활용한 서비스 라우팅 설정 가이드입니다.!
 
 ## Prerequisites
 
